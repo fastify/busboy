@@ -87,6 +87,53 @@ test('multipart parser rejects bare CR or LF in disposition parameters', async (
   }
 })
 
+test('multipart parser skips parts with duplicate Content-Disposition headers', async (t) => {
+  const boundary = 'duplicatedisposition'
+  const cases = [
+    [
+      'Content-Disposition: form-data; name="first"',
+      'content-disposition: form-data; name="second"'
+    ],
+    [
+      'Content-Disposition: form-data; name="file"; filename="first.txt"',
+      'Content-Disposition: form-data; name="file"; filename="second.txt"'
+    ]
+  ]
+
+  for (const disposition of cases) {
+    const body = Buffer.from(buildBody([
+      [...disposition, '', 'discarded'],
+      ['Content-Disposition: form-data; name="kept"', '', 'value']
+    ], boundary))
+
+    for (const chunkSize of [body.length, 1]) {
+      const busboy = new Busboy({
+        headers: { 'content-type': 'multipart/form-data; boundary=' + boundary }
+      })
+      const fields = []
+      const files = []
+      busboy.on('field', (name, value) => fields.push([name, value]))
+      busboy.on('file', (name, stream, filename) => {
+        files.push([name, filename])
+        stream.resume()
+      })
+      const finished = new Promise((resolve, reject) => {
+        busboy.once('finish', resolve)
+        busboy.once('error', reject)
+      })
+
+      for (let i = 0; i < body.length; i += chunkSize) {
+        busboy.write(body.subarray(i, i + chunkSize))
+      }
+      busboy.end()
+      await finished
+
+      t.assert.deepStrictEqual(fields, [['kept', 'value']])
+      t.assert.deepStrictEqual(files, [])
+    }
+  }
+})
+
 test('partsLimit fires when more parts than limit', async (t) => {
   const boundary = 'xyzboundary'
   const body = buildBody([
