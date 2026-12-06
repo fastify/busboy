@@ -66,6 +66,11 @@ Busboy.prototype.getParserByHeaders = function (headers) {
   }
 
   if (MultipartParser.detect.test(parsed[0])) {
+    // Keep extended parameter names distinct when selecting the boundary.
+    // Part headers still normalize them (e.g. filename* becomes filename).
+    if (headers['content-type'].includes('*')) {
+      cfg.parsedConType = parseParams(headers['content-type'], true)
+    }
     return new MultipartParser(this, cfg)
   }
   if (UrlencodedParser.detect.test(parsed[0])) {

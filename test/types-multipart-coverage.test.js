@@ -87,6 +87,57 @@ test('multipart parser rejects bare CR or LF in disposition parameters', async (
   }
 })
 
+test('multipart boundary selection ignores extended boundary parameters', async t => {
+  const body = Buffer.from([
+    '--OUTER',
+    'Content-Disposition: form-data; name="outer"',
+    '',
+    '--INNER',
+    'Content-Disposition: form-data; name="inner"; filename="inner.txt"',
+    '',
+    'payload',
+    '--INNER--',
+    '--OUTER--',
+    ''
+  ].join('\r\n'))
+
+  for (const extended of ["utf-8''INNER", "utf-8''%49NNER"]) {
+    for (const contentType of [
+      `multipart/form-data; boundary*=${extended}; boundary=OUTER`,
+      `multipart/form-data; boundary=OUTER; boundary*=${extended}`
+    ]) {
+      for (const chunkSize of [body.length, 1]) {
+        const busboy = new Busboy({ headers: { 'content-type': contentType } })
+        const fields = []
+        const files = []
+        busboy.on('field', (name, value) => fields.push([name, value]))
+        busboy.on('file', (name, stream, filename) => {
+          files.push([name, filename])
+          stream.resume()
+        })
+        const finished = new Promise((resolve, reject) => {
+          busboy.once('finish', resolve)
+          busboy.once('error', reject)
+        })
+        for (let i = 0; i < body.length; i += chunkSize) {
+          busboy.write(body.subarray(i, i + chunkSize))
+        }
+        busboy.end()
+        await finished
+        t.assert.deepStrictEqual(fields, [[
+          'outer',
+          '--INNER\r\nContent-Disposition: form-data; name="inner"; filename="inner.txt"\r\n\r\npayload\r\n--INNER--'
+        ]])
+        t.assert.deepStrictEqual(files, [])
+      }
+    }
+  }
+
+  t.assert.throws(() => new Busboy({
+    headers: { 'content-type': "multipart/form-data; boundary*=utf-8''INNER" }
+  }), { message: 'Multipart: Boundary not found' })
+})
+
 test('partsLimit fires when more parts than limit', async (t) => {
   const boundary = 'xyzboundary'
   const body = buildBody([
