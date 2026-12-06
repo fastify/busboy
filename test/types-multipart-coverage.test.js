@@ -87,6 +87,55 @@ test('multipart parser rejects bare CR or LF in disposition parameters', async (
   }
 })
 
+test('part media types are not repaired by removing internal whitespace', async t => {
+  const boundary = 'partmediatype'
+  const cases = [
+    ['te xt/html;z=1', 'text/plain', 'a.png', 'file'],
+    ['te\txt/html;z=1', 'text/plain', 'a.png', 'file'],
+    ['te xt/html', 'text/plain', 'a.png', 'file'],
+    ['text/html;z=1', 'text/html', 'a.png', 'file'],
+    ['application/vnd.example+json; charset=utf-8', 'application/vnd.example+json', 'a.png', 'file'],
+    ['appl ication/octet-stream;z=1', 'text/plain', undefined, 'field']
+  ]
+
+  for (const [rawType, expectedType, filename, kind] of cases) {
+    const disposition = 'Content-Disposition: form-data; name="f"' +
+      (filename === undefined ? '' : `; filename="${filename}"`)
+    const body = Buffer.from(buildBody([[
+      disposition,
+      `Content-Type: ${rawType}`,
+      '',
+      'DATA'
+    ]], boundary))
+
+    for (const chunkSize of [body.length, 1]) {
+      const busboy = new Busboy({
+        headers: { 'content-type': 'multipart/form-data; boundary=' + boundary }
+      })
+      const events = []
+      busboy.on('file', (name, stream, fileName, encoding, contentType) => {
+        events.push(['file', name, fileName, contentType])
+        stream.resume()
+      })
+      busboy.on('field', (name, value, nameTruncated, valueTruncated, encoding, contentType) => {
+        events.push(['field', name, value, contentType])
+      })
+      const finished = new Promise((resolve, reject) => {
+        busboy.once('finish', resolve)
+        busboy.once('error', reject)
+      })
+      for (let i = 0; i < body.length; i += chunkSize) {
+        busboy.write(body.subarray(i, i + chunkSize))
+      }
+      busboy.end()
+      await finished
+      t.assert.deepStrictEqual(events, [kind === 'file'
+        ? ['file', 'f', filename, expectedType]
+        : ['field', 'f', 'DATA', expectedType]])
+    }
+  }
+})
+
 test('partsLimit fires when more parts than limit', async (t) => {
   const boundary = 'xyzboundary'
   const body = buildBody([
