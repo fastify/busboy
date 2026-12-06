@@ -4,6 +4,16 @@ const { inspect } = require('node:util')
 const { test } = require('node:test')
 const parseParams = require('../lib/utils/parseParams')
 
+test('extended parameter names can be preserved for boundary selection', t => {
+  const contentType = "multipart/form-data; boundary*=utf-8''INNER; boundary=OUTER"
+  t.assert.deepStrictEqual(parseParams(contentType), [
+    'multipart/form-data', ['boundary', 'INNER'], ['boundary', 'OUTER']
+  ])
+  t.assert.deepStrictEqual(parseParams(contentType, true), [
+    'multipart/form-data', ['boundary*', 'INNER'], ['boundary', 'OUTER']
+  ])
+})
+
 test('parse-params', async t => {
   const tests = [
     {
