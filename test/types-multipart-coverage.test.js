@@ -134,6 +134,50 @@ test('multipart parser skips parts with duplicate Content-Disposition headers', 
   }
 })
 
+test('multipart parser skips parts with duplicate identity metadata', async t => {
+  const boundary = 'duplicatemetadata'
+  const cases = [
+    ['Content-Disposition: form-data; name="first"; NAME="second"'],
+    ['Content-Disposition: form-data; name="a"; name="b"; filename="x.txt"; filename="y.txt"'],
+    ['Content-Disposition: form-data; name="first"; filename="a.txt"; filename="b.txt"'],
+    ['Content-Disposition: form-data; name="first"; filename="a.txt"; name="second"'],
+    ["Content-Disposition: form-data; name=first; filename=a.txt; filename*=utf-8''b.txt"],
+    ['Content-Disposition: form-data; name="first"', 'Content-Type: text/plain', 'content-type: application/octet-stream'],
+    ['Content-Disposition: form-data; name="first"', 'Content-Type: application/octet-stream', 'Content-Type: text/plain']
+  ]
+
+  for (const headers of cases) {
+    const body = Buffer.from(buildBody([
+      [...headers, '', 'discarded'],
+      ['Content-Disposition: form-data; name="kept"', '', 'value']
+    ], boundary))
+
+    for (const chunkSize of [body.length, 1]) {
+      const busboy = new Busboy({
+        headers: { 'content-type': 'multipart/form-data; boundary=' + boundary }
+      })
+      const fields = []
+      const files = []
+      busboy.on('field', (name, value) => fields.push([name, value]))
+      busboy.on('file', (name, stream, filename) => {
+        files.push([name, filename])
+        stream.resume()
+      })
+      const finished = new Promise((resolve, reject) => {
+        busboy.once('finish', resolve)
+        busboy.once('error', reject)
+      })
+      for (let i = 0; i < body.length; i += chunkSize) {
+        busboy.write(body.subarray(i, i + chunkSize))
+      }
+      busboy.end()
+      await finished
+      t.assert.deepStrictEqual(fields, [['kept', 'value']])
+      t.assert.deepStrictEqual(files, [])
+    }
+  }
+})
+
 test('partsLimit fires when more parts than limit', async (t) => {
   const boundary = 'xyzboundary'
   const body = buildBody([

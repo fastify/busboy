@@ -152,6 +152,11 @@ test('parse-params', async t => {
       what: 'Whitespace between name and filename'
     },
     {
+      source: 'form-data; name="first"; filename="first.txt"; filename="second.txt"',
+      expected: ['form-data', ['name', 'first'], ['filename', 'first.txt'], ['filename', 'second.txt']],
+      what: 'Additional disposition parameters are not dropped by the fast path'
+    },
+    {
       source: 'form-data; name="hello"; filename="back\\slash.png"',
       expected: ['form-data', ['name', 'hello'], ['filename', 'back\\slash.png']],
       what: 'Filename with backslash falls back to slow parser'
