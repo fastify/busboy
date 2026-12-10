@@ -9,6 +9,7 @@ const PartStream = require('./PartStream')
 const HeaderParser = require('./HeaderParser')
 
 const DASH = 45
+const CR = 13
 const B_ONEDASH = Buffer.from('-')
 const B_CRLF = Buffer.from('\r\n')
 const EMPTY_FN = function () {}
@@ -144,8 +145,18 @@ Dicer.prototype._oninfo = function (isMatch, data, start, end) {
         self.emit('finish')
         self._realFinish = false
       }
+      return
     }
     if (this._dashes) { return }
+    // No close marker. A real delimiter line is terminated by CRLF, so the
+    // byte right after the boundary token must be CR. Any other byte means the
+    // token is not a standalone delimiter and a strict parser would keep it in
+    // the field value; reject instead of emitting an attacker-controlled part.
+    // (A lone '-' handled above was not part of '--', so reject that too.)
+    if (buf || ((start + i) < end && data[start + i] !== CR)) {
+      this._malformedBoundary()
+      return
+    }
   }
   if (this._justMatched) { this._justMatched = false }
   if (!this._part) {
@@ -164,11 +175,9 @@ Dicer.prototype._oninfo = function (isMatch, data, start, end) {
   }
   if (data && start < end && !this._ignoreData) {
     if (this._isPreamble || !this._inHeader) {
-      if (buf) { shouldWriteMore = this._part.push(buf) }
       shouldWriteMore = this._part.push(data.slice(start, end))
       if (!shouldWriteMore) { this._pause = true }
     } else if (!this._isPreamble && this._inHeader) {
-      if (buf) { this._hparser.push(buf) }
       r = this._hparser.push(data.slice(start, end))
       if (!this._inHeader && r !== undefined && r < end) { this._oninfo(false, data, start + r, end) }
     }
@@ -200,6 +209,17 @@ Dicer.prototype._oninfo = function (isMatch, data, start, end) {
     this._justMatched = true
     this._dashes = 0
   }
+}
+
+// Fail closed on a boundary token that is not a standalone delimiter line.
+// RFC 2046 requires a boundary delimiter line to end with CRLF (or be the '--'
+// close marker); treating any other occurrence of '\r\n--<boundary>' as a
+// delimiter would let a client smuggle an extra part past a strict parser.
+Dicer.prototype._malformedBoundary = function () {
+  this.emit('error', new Error('Malformed multipart boundary delimiter'))
+  this._finished = true
+  this.reset()
+  this._unpause()
 }
 
 Dicer.prototype._unpause = function () {
