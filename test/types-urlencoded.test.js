@@ -267,6 +267,31 @@ const tests = [
     plan: 3
   },
   {
+    source: ['&b=2'],
+    expected: [['b', '2', false, false]],
+    what: 'Limits: leading ampersand does not count as a field',
+    limits: { fields: 1 },
+    fieldsLimit: 0,
+    plan: 5
+  },
+  {
+    source: ['a=1&&b=2'],
+    expected: [['a', '1', false, false],
+      ['b', '2', false, false]],
+    what: 'Limits: empty segment between fields does not count',
+    limits: { fields: 2 },
+    fieldsLimit: 0,
+    plan: 6
+  },
+  {
+    source: ['&&', 'b=2'],
+    expected: [['b', '2', false, false]],
+    what: 'Limits: empty segments in an earlier write do not count',
+    limits: { fields: 1 },
+    fieldsLimit: 0,
+    plan: 5
+  },
+  {
     source: ['='],
     expected: [['', '', false, false]],
     what: 'Assigned value, empty name and value',
