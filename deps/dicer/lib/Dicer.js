@@ -122,6 +122,12 @@ Dicer.prototype._ignore = function () {
 }
 
 Dicer.prototype._oninfo = function (isMatch, data, start, end) {
+  // If _malformedBoundary() (or the close marker) reset the parsers in the
+  // middle of a StreamSearch push, that same push keeps invoking us for the
+  // rest of the chunk. There is nothing left to do: bail out instead of
+  // dereferencing a parser that is now undefined.
+  if (this._bparser === undefined) { return }
+
   let buf; const self = this; let i = 0; let r; let shouldWriteMore = true
 
   if (!this._part && this._justMatched && data) {

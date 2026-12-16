@@ -60,6 +60,51 @@ test('a boundary token that is not a standalone delimiter line is rejected, not 
   }
 })
 
+test('a malformed delimiter followed by a valid delimiter in the same chunk fails closed instead of crashing', (t) => {
+  // Regression for the review: _malformedBoundary() resets the parsers, but
+  // StreamSearch keeps invoking _oninfo() for the remainder of the chunk.
+  // Without a guard, that second (valid) delimiter dereferences an undefined
+  // parser and throws a TypeError out of write()/end().
+  const body =
+    '--BB\r\n' +
+    'Content-Disposition: form-data; name="comment"\r\n\r\n' +
+    'x' +
+    '\r\n--BBjunk' +       // malformed delimiter
+    '\r\n--BB\r\n' +       // valid delimiter in the same chunk
+    'Content-Disposition: form-data; name="upload"; filename="a.txt"\r\n\r\n' +
+    'hi' +
+    '\r\n--BB--\r\n'
+
+  for (const splitAt of [undefined, 1, 30, 51, 68]) {
+    let errors = 0
+    const parts = []
+    const busboy = new Busboy({
+      headers: { 'content-type': 'multipart/form-data; boundary=BB' }
+    })
+
+    busboy.on('field', (name, value) => parts.push({ type: 'field', name, value: String(value) }))
+    busboy.on('file', (name, stream, filename) => {
+      stream.on('data', () => {})
+      stream.on('end', () => parts.push({ type: 'file', name, filename }))
+      stream.resume()
+    })
+    busboy.on('error', () => { errors++ })
+
+    const buf = Buffer.from(body, 'latin1')
+    t.assert.doesNotThrow(() => {
+      if (splitAt === undefined) {
+        busboy.end(buf)
+      } else {
+        busboy.write(buf.subarray(0, splitAt))
+        busboy.end(buf.subarray(splitAt))
+      }
+    }, 'must not throw out of write()/end() at split ' + splitAt)
+
+    t.assert.strictEqual(errors, 1, 'exactly one error at split ' + splitAt)
+    t.assert.ok(!parts.some(p => p.type === 'file'), 'must not emit a smuggled file part at split ' + splitAt)
+  }
+})
+
 test('a normal multipart with fields and a file parses correctly', async (t) => {
   const body =
     '--BB\r\n' +
