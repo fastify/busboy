@@ -9,7 +9,10 @@ const PartStream = require('./PartStream')
 const HeaderParser = require('./HeaderParser')
 
 const DASH = 45
+const CR = 13
+const LF = 10
 const B_ONEDASH = Buffer.from('-')
+const B_CR = Buffer.from('\r')
 const B_CRLF = Buffer.from('\r\n')
 const EMPTY_FN = function () {}
 
@@ -32,6 +35,10 @@ function Dicer (cfg) {
   this._firstWrite = true
   this._inHeader = true
   this._part = undefined
+  this._partHasData = false
+  this._inTrailer = false
+  this._trailer = []
+  this._trailerCr = false
   this._cb = undefined
   this._ignoreData = false
   this._partOpts = { highWaterMark: cfg.partHwm }
@@ -72,6 +79,10 @@ Dicer.prototype.emit = function (ev) {
 }
 
 Dicer.prototype._write = function (data, encoding, cb) {
+  if (this._inTrailer) {
+    this._pushTrailer(data, 0, data.length)
+    return cb()
+  }
   // ignore unexpected data (e.g. extra trailer data after finished)
   if (!this._hparser && !this._bparser) { return cb() }
 
@@ -80,8 +91,10 @@ Dicer.prototype._write = function (data, encoding, cb) {
       this._part = new PartStream(this._partOpts)
       if (this.listenerCount('preamble') !== 0) { this.emit('preamble', this._part) } else { this._ignore() }
     }
-    const r = this._hparser.push(data)
-    if (!this._inHeader && r !== undefined && r < data.length) { data = data.slice(r) } else { return cb() }
+    if (this._inHeader) {
+      const r = this._hparser.push(data)
+      if (!this._inHeader && r !== undefined && r < data.length) { data = data.slice(r) } else { return cb() }
+    }
   }
 
   // allows for "easier" testing
@@ -91,8 +104,21 @@ Dicer.prototype._write = function (data, encoding, cb) {
   }
 
   this._bparser.push(data)
+  if (this._inTrailer && this._bparser._lookbehind_size > 0) {
+    const lb = this._bparser._lookbehind
+    const lbSize = this._bparser._lookbehind_size
+    this._bparser._lookbehind_size = 0
+    this._pushTrailer(lb, 0, lbSize)
+  }
 
   if (this._pause) { this._cb = cb } else { cb() }
+}
+
+Dicer.prototype._final = function (cb) {
+  if (this._inTrailer) {
+    this._flushTrailer()
+  }
+  cb()
 }
 
 Dicer.prototype.reset = function () {
@@ -135,7 +161,11 @@ Dicer.prototype._oninfo = function (isMatch, data, start, end) {
       }
     }
     if (this._dashes === 2) {
-      if ((start + i) < end && this.listenerCount('trailer') !== 0) { this.emit('trailer', data.slice(start + i, end)) }
+      if (this.listenerCount('trailer') !== 0) {
+        this._inTrailer = true
+        this._pushTrailer(data, start + i, end)
+        return
+      }
       this.reset()
       this._finished = true
       // no more parts will be added
@@ -164,7 +194,11 @@ Dicer.prototype._oninfo = function (isMatch, data, start, end) {
   }
   if (data && start < end && !this._ignoreData) {
     if (this._isPreamble || !this._inHeader) {
-      if (buf) { shouldWriteMore = this._part.push(buf) }
+      if (buf) {
+        this._partHasData = true
+        shouldWriteMore = this._part.push(buf)
+      }
+      this._partHasData = true
       shouldWriteMore = this._part.push(data.slice(start, end))
       if (!shouldWriteMore) { this._pause = true }
     } else if (!this._isPreamble && this._inHeader) {
@@ -179,7 +213,7 @@ Dicer.prototype._oninfo = function (isMatch, data, start, end) {
       // A part whose header block is still incomplete never emits 'header',
       // so nothing will consume it and its 'end' would never fire. Do not
       // count it as outstanding, just like an empty part.
-      if (start !== end && !this._inHeader) {
+      if ((start !== end || this._partHasData) && !this._inHeader) {
         ++this._parts
         this._part.on('end', function () {
           if (--self._parts === 0) {
@@ -196,9 +230,65 @@ Dicer.prototype._oninfo = function (isMatch, data, start, end) {
     }
     this._part.push(null)
     this._part = undefined
+    this._partHasData = false
     this._ignoreData = false
     this._justMatched = true
     this._dashes = 0
+  }
+}
+
+Dicer.prototype._pushTrailer = function (data, start, end) {
+  if (start >= end) { return }
+  const slice = data.subarray(0, end)
+  if (this._trailerCr) {
+    this._trailerCr = false
+    if (slice[start] === LF) {
+      this._flushTrailer()
+      return
+    }
+    this._trailer.push(B_CR)
+  }
+  let pos = start
+  while (pos < end) {
+    const cr = slice.indexOf(CR, pos)
+    if (cr === -1) { break }
+    if (cr + 1 < end) {
+      if (slice[cr + 1] === LF) {
+        if (cr > start) {
+          this._trailer.push(Buffer.from(slice.subarray(start, cr)))
+        }
+        this._flushTrailer()
+        return
+      }
+      pos = cr + 1
+    } else {
+      if (cr > start) {
+        this._trailer.push(Buffer.from(slice.subarray(start, cr)))
+      }
+      this._trailerCr = true
+      return
+    }
+  }
+  this._trailer.push(Buffer.from(slice.subarray(start, end)))
+}
+
+Dicer.prototype._flushTrailer = function () {
+  if (this._trailerCr) {
+    this._trailerCr = false
+    this._trailer.push(B_CR)
+  }
+  this._inTrailer = false
+  if (this._trailer.length > 0) {
+    this.emit('trailer', Buffer.concat(this._trailer))
+  }
+  this._trailer.length = 0
+  this._bparser.maxMatches = this._bparser.matches
+  this.reset()
+  this._finished = true
+  if (this._parts === 0) {
+    this._realFinish = true
+    this.emit('finish')
+    this._realFinish = false
   }
 }
 
