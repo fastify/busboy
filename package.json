@@ -52,7 +52,7 @@
     "snazzy": "^9.0.0",
     "tinybench": "^6.0.0",
     "tslib": "^2.8.1",
-    "tstyche": "^7.0.0",
+    "tstyche": "^8.0.0",
     "typescript": "~6.0.2"
   }
 }
