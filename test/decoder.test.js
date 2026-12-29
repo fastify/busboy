@@ -7,6 +7,11 @@ test('Decoder', async t => {
   const tests =
   [
     {
+      source: ['value%2', 'B+next', '+field%21'],
+      expected: 'value+ next field!',
+      what: 'Complete an encoded plus before skipping plain text'
+    },
+    {
       source: ['Hello world'],
       expected: 'Hello world',
       what: 'No encoded bytes'
